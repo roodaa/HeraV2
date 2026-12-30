@@ -1,0 +1,78 @@
+# Hera V2 - déploiement de production auto-hébergé
+#
+#   ./deploy/install.sh                                   # génère .env (secrets) une seule fois
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Seuls les ports 80/443 (Caddy) sont exposés. PostgreSQL reste sur le réseau interne.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hera}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (lancer deploy/install.sh)}
+      POSTGRES_DB: ${POSTGRES_DB:-hera_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+    image: hera-api:${HERA_VERSION:-local}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hera}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hera_db}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY manquant (lancer deploy/install.sh)}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      ENVIRONMENT: production
+      DEBUG: "false"
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-local}
+      CORS_ORIGINS: https://${HERA_DOMAIN:?HERA_DOMAIN manquant}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      HERA_DOMAIN: ${HERA_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-hera}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-hera_db}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./deploy/backup.sh:/usr/local/bin/hera-backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["sh", "/usr/local/bin/hera-backup.sh", "--loop"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

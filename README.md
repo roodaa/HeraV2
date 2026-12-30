@@ -47,9 +47,11 @@ Hera V2 **n'est pas une plateforme centralisée**. Chaque organisation installe 
 │   │   └── utils/        seed des données initiales
 │   ├── alembic/          migrations de base de données
 │   └── tests/            tests pytest
+├── deploy/               installation, reverse proxy, sauvegarde et restauration
 ├── docs/                 schémas et documentation
 ├── docker-compose.yml    environnement de développement
-└── .env.example          modèle de configuration
+├── docker-compose.prod.yml   déploiement de production
+└── .env.example          modèle de configuration (développement)
 ```
 
 ## Démarrage en développement
@@ -58,7 +60,7 @@ Prérequis : Docker et Docker Compose.
 
 ```bash
 cp .env.example .env          # puis adapter les valeurs (SECRET_KEY, mots de passe…)
-docker compose up -d          # PostgreSQL + API sur http://localhost:8000
+docker compose up -d          # PostgreSQL + API sur http://localhost:8000 (migrations appliquées au démarrage)
 docker compose exec api python -m app.utils.seed   # rôles, permissions, facteurs, admin
 ```
 
@@ -70,11 +72,47 @@ docker compose exec api python -m app.utils.seed   # rôles, permissions, facteu
 
 ```bash
 cd backend
-pip install -e ".[dev]" aiosqlite
+pip install -e ".[dev]"
+export DATABASE_URL=postgresql://test:test@localhost/test SECRET_KEY=test
 pytest
 ```
 
-Les tests utilisent une base SQLite en mémoire et n'ont besoin d'aucun PostgreSQL.
+Les tests utilisent une base SQLite en mémoire et n'ont besoin d'aucun PostgreSQL : `DATABASE_URL` doit être définie, mais n'est pas utilisée.
+
+## Installation en production
+
+Prérequis : un serveur Linux avec Docker et Docker Compose, un nom de domaine qui pointe vers lui, et les ports 80 et 443 ouverts.
+
+```bash
+git clone https://github.com/roodaa/HeraV2.git && cd HeraV2
+./deploy/install.sh           # demande le domaine, génère .env et le jeton d'installation
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Les migrations sont appliquées au démarrage de l'API et Caddy obtient le certificat HTTPS. Pour un serveur interne sans accès public, voir les commentaires de `deploy/Caddyfile`.
+
+Initialisez ensuite l'instance avec le jeton affiché par `install.sh`. Cet appel crée l'organisation, le premier administrateur, les rôles et les facteurs d'émission, et ne fonctionne qu'une fois :
+
+```bash
+curl -X POST https://hera.mon-entreprise.fr/api/v1/setup \
+  -H "Content-Type: application/json" -H "X-Setup-Token: <jeton>" \
+  -d '{
+    "organisation": {"nom": "Mon entreprise", "pays": "FR", "annee_reference": 2024},
+    "admin": {"email": "admin@mon-entreprise.fr", "first_name": "Prénom",
+              "last_name": "Nom", "password": "<10 caractères minimum>"}
+  }'
+```
+
+N'exécutez pas `app.utils.seed` en production : il crée un administrateur au mot de passe connu.
+
+**Sauvegardes** : le service `backup` écrit un dump par jour dans `./backups` et le garde 14 jours (`BACKUP_*` dans `.env`). Copiez ces fichiers, ainsi que `.env`, hors du serveur.
+
+```bash
+docker compose -f docker-compose.prod.yml exec backup sh /usr/local/bin/hera-backup.sh   # sauvegarde immédiate
+./deploy/restore.sh backups/hera-AAAAMMJJ-HHMMSS.dump                                    # restauration
+```
+
+**Mise à jour** : faites une sauvegarde, puis `git pull` et relancez la commande `up -d --build`.
 
 ## État d'avancement
 
@@ -85,10 +123,11 @@ Les tests utilisent une base SQLite en mémoire et n'ont besoin d'aucun PostgreS
 | Missions et déplacements (calcul CO₂) | API en place |
 | Achats (NACRES, calcul CO₂) | API en place |
 | Matériel informatique (cycle de vie, CO₂) | API en place |
-| Migrations Alembic | à générer |
-| Métriques, dashboards, rapports, audit | à faire |
+| Migrations Alembic | schéma initial en place |
+| Métriques annuelles, bilan et intensités carbone | API en place |
+| Dashboards, rapports, audit | à faire |
 | CAS, SAML, OIDC, LDAP | à faire |
-| Installation : assistant de premier démarrage, compose de production, sauvegardes | à faire |
+| Installation : assistant de premier démarrage, compose de production, sauvegardes | en place, à valider sur un serveur réel |
 | ETL (Playwright) | à faire |
 | Frontend Next.js | à faire |
 

@@ -24,6 +24,7 @@ from app.models import (  # noqa: F401
     Materiel,
     Metrique,
     Mission,
+    Organisation,
     Permission,
     Role,
     User,
@@ -42,7 +43,10 @@ settings = get_settings()
 # Configure la connexion à la base de données
 config.set_main_option(
     "sqlalchemy.url",
-    str(settings.database_url).replace("postgresql://", "postgresql+asyncpg://"),
+    # « % » est un caractère spécial de configparser (mots de passe encodés dans l'URL)
+    str(settings.database_url)
+    .replace("postgresql://", "postgresql+asyncpg://")
+    .replace("%", "%%"),
 )
 
 # add your model's MetaData object here for 'autogenerate' support

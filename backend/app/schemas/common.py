@@ -3,7 +3,14 @@
 from typing import Generic, TypeVar
 from uuid import UUID
 
+import email_validator
 from pydantic import BaseModel, ConfigDict
+
+# Hera est auto-hébergé : les annuaires internes utilisent souvent des domaines
+# en ".local" (Active Directory, intranets), que email-validator refuse par défaut.
+email_validator.SPECIAL_USE_DOMAIN_NAMES = [
+    d for d in email_validator.SPECIAL_USE_DOMAIN_NAMES if d != "local"
+]
 
 
 class BaseSchema(BaseModel):

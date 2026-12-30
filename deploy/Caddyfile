@@ -1,0 +1,27 @@
+# Reverse proxy Hera V2 : HTTPS automatique (Let's Encrypt) pour HERA_DOMAIN.
+#
+# Serveur interne sans accès Internet ni DNS public : ajouter la ligne
+#     tls internal
+# dans le bloc du site ci-dessous (certificat signé par l'autorité locale de Caddy),
+# ou « tls /chemin/cert.pem /chemin/key.pem » pour un certificat de l'organisation.
+{$HERA_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy api:8000
+	}
+
+	# Le frontend Next.js sera servi ici lorsqu'il existera.
+	handle {
+		respond "Hera V2 - API disponible sous /api/v1 (interface web à venir)" 200
+	}
+}

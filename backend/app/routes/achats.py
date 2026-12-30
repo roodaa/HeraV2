@@ -1,6 +1,6 @@
 """Routes de gestion des achats."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -45,8 +45,8 @@ async def list_achats(
     categorie: str | None = None,
     equipe_id: UUID | None = None,
     user_id: UUID | None = None,
-    date_debut: str | None = None,
-    date_fin: str | None = None,
+    date_debut: date | None = None,
+    date_fin: date | None = None,
     montant_min: float | None = None,
     montant_max: float | None = None,
 ):

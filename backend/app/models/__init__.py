@@ -12,6 +12,7 @@ from app.models.facteur_emission import (
 )
 from app.models.materiel import Materiel, StatutMateriel, TypeMateriel
 from app.models.metrique import Metrique
+from app.models.organisation import Organisation
 from app.models.mission import Etape, Mission, ModeTransport, StatutMission, TypeMission
 from app.models.role import Permission, PermissionCodes, Role, SystemRoles
 from app.models.user import User
@@ -27,6 +28,8 @@ __all__ = [
     "Permission",
     "SystemRoles",
     "PermissionCodes",
+    # Organisation
+    "Organisation",
     # Equipe
     "Equipe",
     # Mission
