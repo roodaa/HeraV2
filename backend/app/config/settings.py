@@ -1,10 +1,10 @@
 """Configuration de l'application HERA V2."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import PostgresDsn, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -53,8 +53,12 @@ class Settings(BaseSettings):
     oidc_client_secret: str | None = None
     oidc_redirect_uri: str | None = None
 
-    # CORS
-    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+    # Assistant de premier démarrage : si défini, POST /setup exige l'en-tête
+    # X-Setup-Token (protège une instance exposée sur Internet avant son initialisation)
+    setup_token: str | None = None
+
+    # CORS : liste séparée par des virgules (NoDecode : pas de décodage JSON automatique)
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
 
     # Logging
     log_level: str = "INFO"
@@ -63,7 +67,7 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, v: str | list[str]) -> list[str]:
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",")]
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 
 

@@ -1,6 +1,6 @@
 """Routes de gestion du matériel informatique."""
 
-from datetime import UTC, datetime, date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -60,8 +60,8 @@ async def list_materiel(
     statut: StatutMateriel | None = None,
     equipe_id: UUID | None = None,
     user_id: UUID | None = None,
-    date_acquisition_debut: str | None = None,
-    date_acquisition_fin: str | None = None,
+    date_acquisition_debut: date | None = None,
+    date_acquisition_fin: date | None = None,
 ):
     """
     Liste le matériel avec pagination et filtres.
@@ -364,13 +364,13 @@ async def get_materiel_renouvellement(
         impact = Decimal("0")
 
         for m in materiels:
-            # Date de fin de vie prévue
-            fin_vie = m.date_fin_vie or date(
-                m.date_acquisition.year + m.duree_vie_annees,
-                m.date_acquisition.month,
-                m.date_acquisition.day,
+            # Année de fin de vie prévue
+            annee_fin_vie = (
+                m.date_fin_vie.year
+                if m.date_fin_vie
+                else m.date_acquisition.year + m.duree_vie_annees
             )
-            if fin_vie.year == year:
+            if annee_fin_vie == year:
                 count += 1
                 impact += m.impact_fabrication_kg
 

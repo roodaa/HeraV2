@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import ForeignKey, Integer, Numeric, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Integer, Numeric, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,7 +20,13 @@ class Metrique(Base, TimestampMixin):
 
     __tablename__ = "metriques"
     __table_args__ = (
-        UniqueConstraint("annee", "equipe_id", name="uq_metrique_annee_equipe"),
+        # NULLS NOT DISTINCT : une seule ligne par an pour l'organisation (equipe_id NULL)
+        UniqueConstraint(
+            "annee",
+            "equipe_id",
+            name="uq_metrique_annee_equipe",
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -41,6 +47,13 @@ class Metrique(Base, TimestampMixin):
     nb_publications: Mapped[int | None] = mapped_column(Integer, nullable=True)
     nb_theses: Mapped[int | None] = mapped_column(Integer, nullable=True)
     nb_brevets: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Indicateurs définis par l'organisation : {"chiffre_affaires_keuros": 1200, ...}
+    indicateurs_personnalises: Mapped[dict[str, float]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
 
     # Relations (si null = métriques globales du labo)
     equipe_id: Mapped[UUID | None] = mapped_column(

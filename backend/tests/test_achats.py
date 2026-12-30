@@ -4,46 +4,58 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
 
 from app.models import User
-from app.models.achat import Achat, CategorieAchat, StatutAchat
-from app.models.facteur_emission import FacteurEmissionNACRES
-from app.services.co2_service import CO2Service
+from app.models.achat import Achat
+from app.models.facteur_emission import FacteurEmissionNacres
+from app.services.co2_service import DEFAULT_FACTEUR_ACHAT, CO2Service
 
 
-@pytest.fixture
-async def facteurs_nacres(db_session) -> list[FacteurEmissionNACRES]:
+@pytest_asyncio.fixture
+async def facteurs_nacres(db_session) -> list[FacteurEmissionNacres]:
     """Crée les facteurs d'émission NACRES de test."""
-    facteurs_data = [
-        {"code": "A01", "description": "Produits chimiques", "facteur": Decimal("0.5")},
-        {"code": "B02", "description": "Équipements de laboratoire", "facteur": Decimal("0.8")},
-        {"code": "C03", "description": "Consommables", "facteur": Decimal("0.3")},
-    ]
-
-    facteurs = []
-    for f in facteurs_data:
-        facteur = FacteurEmissionNACRES(
-            code_nacres=f["code"],
-            description=f["description"],
-            facteur_kg_par_euro=f["facteur"],
+    CO2Service.clear_cache()
+    facteurs = [
+        FacteurEmissionNacres(
+            code_nacres=code,
+            libelle=libelle,
+            facteur_kg_par_euro=facteur,
             source="Test ADEME",
             date_debut=date(2024, 1, 1),
             is_active=True,
         )
-        db_session.add(facteur)
-        facteurs.append(facteur)
-
+        for code, libelle, facteur in [
+            ("A01", "Produits chimiques", Decimal("0.5")),
+            ("B02", "Équipements de laboratoire", Decimal("0.8")),
+        ]
+    ]
+    db_session.add_all(facteurs)
     await db_session.commit()
-    return facteurs
+    yield facteurs
+    CO2Service.clear_cache()
+
+
+async def make_achat(db_session, user: User, **kwargs) -> Achat:
+    values = {
+        "date_achat": date(2024, 3, 15),
+        "description": "Achat de test",
+        "montant_euros": Decimal("100.00"),
+        "impact_co2_kg": Decimal("50.000"),
+        "user_id": user.id,
+    }
+    values.update(kwargs)
+    achat = Achat(**values)
+    db_session.add(achat)
+    await db_session.commit()
+    await db_session.refresh(achat)
+    return achat
 
 
 class TestListAchats:
-    """Tests pour la liste des achats."""
-
     @pytest.mark.asyncio
     async def test_list_achats_empty(self, client: AsyncClient, auth_headers: dict):
-        """Test liste achats vide."""
         response = await client.get("/api/v1/achats", headers=auth_headers)
 
         assert response.status_code == 200
@@ -55,61 +67,27 @@ class TestListAchats:
     async def test_list_achats_with_data(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test liste achats avec données."""
-        achat1 = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Achat 1",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("50"),
-        )
-        achat2 = Achat(
-            date_achat=date(2024, 6, 2),
-            description="Achat 2",
-            montant_euros=Decimal("300"),
-            categorie=CategorieAchat.CONSOMMABLE,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("30"),
-        )
-        db_session.add_all([achat1, achat2])
-        await db_session.commit()
+        await make_achat(db_session, admin_user, description="Écran")
+        await make_achat(db_session, admin_user, description="Réactifs")
 
         response = await client.get("/api/v1/achats", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 2
+        assert {a["description"] for a in data["items"]} == {"Écran", "Réactifs"}
 
     @pytest.mark.asyncio
     async def test_list_achats_filter_categorie(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test filtre par catégorie."""
-        achat1 = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Équipement",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("50"),
-        )
-        achat2 = Achat(
-            date_achat=date(2024, 6, 2),
-            description="Consommable",
-            montant_euros=Decimal("100"),
-            categorie=CategorieAchat.CONSOMMABLE,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("10"),
-        )
-        db_session.add_all([achat1, achat2])
-        await db_session.commit()
+        await make_achat(db_session, admin_user, categorie="equipement")
+        await make_achat(db_session, admin_user, categorie="consommable")
 
         response = await client.get(
-            "/api/v1/achats?categorie=equipement", headers=auth_headers
+            "/api/v1/achats", params={"categorie": "equipement"}, headers=auth_headers
         )
 
-        assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
         assert data["items"][0]["categorie"] == "equipement"
@@ -118,340 +96,214 @@ class TestListAchats:
     async def test_list_achats_filter_date_range(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test filtre par plage de dates."""
-        achat1 = Achat(
-            date_achat=date(2024, 1, 15),
-            description="Janvier",
-            montant_euros=Decimal("100"),
-            categorie=CategorieAchat.CONSOMMABLE,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("10"),
+        await make_achat(
+            db_session, admin_user, description="Janvier", date_achat=date(2024, 1, 10)
         )
-        achat2 = Achat(
-            date_achat=date(2024, 6, 15),
-            description="Juin",
-            montant_euros=Decimal("200"),
-            categorie=CategorieAchat.CONSOMMABLE,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("20"),
-        )
-        db_session.add_all([achat1, achat2])
-        await db_session.commit()
+        await make_achat(db_session, admin_user, description="Juin", date_achat=date(2024, 6, 10))
 
         response = await client.get(
-            "/api/v1/achats?date_debut=2024-06-01&date_fin=2024-06-30",
+            "/api/v1/achats",
+            params={"date_debut": "2024-05-01", "date_fin": "2024-07-01"},
             headers=auth_headers,
         )
 
-        assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
         assert data["items"][0]["description"] == "Juin"
 
+    @pytest.mark.asyncio
+    async def test_list_achats_requires_permission(
+        self, client: AsyncClient, user_auth_headers: dict
+    ):
+        response = await client.get("/api/v1/achats", headers=user_auth_headers)
+
+        assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_list_achats_requires_auth(self, client: AsyncClient):
+        response = await client.get("/api/v1/achats")
+
+        assert response.status_code == 401
+
 
 class TestCreateAchat:
-    """Tests pour la création d'achat."""
-
     @pytest.mark.asyncio
-    async def test_create_achat_success(
+    async def test_create_achat_with_nacres(
         self, client: AsyncClient, auth_headers: dict, facteurs_nacres
     ):
-        """Test création achat avec calcul CO2."""
-        CO2Service.clear_cache()
-
         response = await client.post(
             "/api/v1/achats",
             headers=auth_headers,
             json={
-                "date_achat": "2024-06-01",
+                "date_achat": "2024-03-15",
                 "description": "Achat de produits chimiques",
-                "montant_euros": 1000.0,
-                "categorie": "consommable",
+                "montant_euros": "1000.00",
                 "code_nacres": "A01",
+                "categorie": "consommable",
             },
         )
 
         assert response.status_code == 201
         data = response.json()
-        assert data["description"] == "Achat de produits chimiques"
-        assert float(data["montant_euros"]) == 1000.0
         assert data["code_nacres"] == "A01"
-        # Impact CO2 = 1000 * 0.5 = 500 kg
         assert float(data["impact_co2_kg"]) == 500.0
+        assert float(data["facteur_emission"]) == 0.5
 
     @pytest.mark.asyncio
-    async def test_create_achat_without_nacres(
+    async def test_create_achat_without_nacres_uses_default_factor(
         self, client: AsyncClient, auth_headers: dict
     ):
-        """Test création achat sans code NACRES."""
         response = await client.post(
             "/api/v1/achats",
             headers=auth_headers,
             json={
-                "date_achat": "2024-06-01",
-                "description": "Achat divers",
-                "montant_euros": 500.0,
-                "categorie": "service",
+                "date_achat": "2024-03-15",
+                "description": "Prestation",
+                "montant_euros": "200.00",
             },
         )
 
         assert response.status_code == 201
         data = response.json()
-        # Sans code NACRES, impact peut être 0 ou calculé par défaut
-        assert "impact_co2_kg" in data
+        assert Decimal(data["impact_co2_kg"]) == Decimal("200") * DEFAULT_FACTEUR_ACHAT
 
     @pytest.mark.asyncio
-    async def test_create_achat_invalid_data(
-        self, client: AsyncClient, auth_headers: dict
-    ):
-        """Test création achat avec données invalides."""
+    async def test_create_achat_negative_amount(self, client: AsyncClient, auth_headers: dict):
         response = await client.post(
             "/api/v1/achats",
             headers=auth_headers,
-            json={
-                "date_achat": "2024-06-01",
-                "description": "",  # Description vide
-                "montant_euros": -100,  # Montant négatif
-                "categorie": "invalid",  # Catégorie invalide
-            },
+            json={"date_achat": "2024-03-15", "description": "Invalide", "montant_euros": "-10"},
         )
 
         assert response.status_code == 422
 
-
-class TestGetAchat:
-    """Tests pour récupérer un achat."""
-
     @pytest.mark.asyncio
-    async def test_get_achat_success(
-        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
-    ):
-        """Test récupération achat existant."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Test achat",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("50"),
-        )
-        db_session.add(achat)
-        await db_session.commit()
-        await db_session.refresh(achat)
-
-        response = await client.get(
-            f"/api/v1/achats/{achat.id}", headers=auth_headers
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["description"] == "Test achat"
-        assert float(data["montant_euros"]) == 500.0
-
-    @pytest.mark.asyncio
-    async def test_get_achat_not_found(self, client: AsyncClient, auth_headers: dict):
-        """Test récupération achat inexistant."""
-        from uuid import uuid4
-
-        response = await client.get(
-            f"/api/v1/achats/{uuid4()}", headers=auth_headers
+    async def test_create_achat_unknown_equipe(self, client: AsyncClient, auth_headers: dict):
+        response = await client.post(
+            "/api/v1/achats",
+            headers=auth_headers,
+            json={
+                "date_achat": "2024-03-15",
+                "description": "Achat",
+                "montant_euros": "10",
+                "equipe_id": "00000000-0000-0000-0000-000000000000",
+            },
         )
 
         assert response.status_code == 404
 
 
-class TestUpdateAchat:
-    """Tests pour la mise à jour d'achat."""
-
+class TestGetUpdateDeleteAchat:
     @pytest.mark.asyncio
-    async def test_update_achat_success(
+    async def test_get_achat(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test mise à jour achat."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Description originale",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            statut=StatutAchat.BROUILLON,
-            impact_co2_kg=Decimal("50"),
+        achat = await make_achat(db_session, admin_user, description="Test achat")
+
+        response = await client.get(f"/api/v1/achats/{achat.id}", headers=auth_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["description"] == "Test achat"
+        assert data["user"]["email"] == admin_user.email
+
+    @pytest.mark.asyncio
+    async def test_get_achat_not_found(self, client: AsyncClient, auth_headers: dict):
+        response = await client.get(
+            "/api/v1/achats/00000000-0000-0000-0000-000000000000", headers=auth_headers
         )
-        db_session.add(achat)
-        await db_session.commit()
-        await db_session.refresh(achat)
+
+        assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_update_achat_recalculates_impact(
+        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User, facteurs_nacres
+    ):
+        achat = await make_achat(db_session, admin_user, code_nacres="A01")
 
         response = await client.put(
             f"/api/v1/achats/{achat.id}",
             headers=auth_headers,
-            json={
-                "description": "Description modifiée",
-                "montant_euros": 600.0,
-            },
+            json={"montant_euros": "600.00", "code_nacres": "B02"},
         )
 
         assert response.status_code == 200
+        data = response.json()
+        assert float(data["montant_euros"]) == 600.0
+        assert float(data["impact_co2_kg"]) == 480.0
+
+    @pytest.mark.asyncio
+    async def test_update_description_keeps_impact(
+        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
+    ):
+        achat = await make_achat(db_session, admin_user)
+
+        response = await client.put(
+            f"/api/v1/achats/{achat.id}",
+            headers=auth_headers,
+            json={"description": "Description modifiée"},
+        )
+
         data = response.json()
         assert data["description"] == "Description modifiée"
-        assert float(data["montant_euros"]) == 600.0
+        assert float(data["impact_co2_kg"]) == 50.0
 
     @pytest.mark.asyncio
-    async def test_update_achat_validated_forbidden(
+    async def test_delete_achat_is_soft(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test qu'on ne peut pas modifier un achat validé."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Achat validé",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            statut=StatutAchat.VALIDE,
-            impact_co2_kg=Decimal("50"),
-        )
-        db_session.add(achat)
-        await db_session.commit()
-        await db_session.refresh(achat)
+        achat = await make_achat(db_session, admin_user)
 
-        response = await client.put(
-            f"/api/v1/achats/{achat.id}",
-            headers=auth_headers,
-            json={"description": "Modification interdite"},
-        )
-
-        assert response.status_code == 400
-
-
-class TestDeleteAchat:
-    """Tests pour la suppression d'achat."""
-
-    @pytest.mark.asyncio
-    async def test_delete_achat_success(
-        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
-    ):
-        """Test suppression achat (soft delete)."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="À supprimer",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            statut=StatutAchat.BROUILLON,
-            impact_co2_kg=Decimal("50"),
-        )
-        db_session.add(achat)
-        await db_session.commit()
-        await db_session.refresh(achat)
-
-        response = await client.delete(
-            f"/api/v1/achats/{achat.id}", headers=auth_headers
-        )
-
+        response = await client.delete(f"/api/v1/achats/{achat.id}", headers=auth_headers)
         assert response.status_code == 200
 
-        # Vérifie que l'achat n'est plus accessible
-        get_response = await client.get(
-            f"/api/v1/achats/{achat.id}", headers=auth_headers
-        )
+        get_response = await client.get(f"/api/v1/achats/{achat.id}", headers=auth_headers)
         assert get_response.status_code == 404
 
-
-class TestAchatWorkflow:
-    """Tests pour le workflow de validation des achats."""
-
-    @pytest.mark.asyncio
-    async def test_submit_achat(
-        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
-    ):
-        """Test soumission achat."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="À soumettre",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            statut=StatutAchat.BROUILLON,
-            impact_co2_kg=Decimal("50"),
-        )
-        db_session.add(achat)
-        await db_session.commit()
         await db_session.refresh(achat)
+        assert achat.deleted_at is not None
 
-        response = await client.post(
-            f"/api/v1/achats/{achat.id}/submit", headers=auth_headers
-        )
+
+class TestAchatsReferentiels:
+    @pytest.mark.asyncio
+    async def test_codes_nacres(self, client: AsyncClient, auth_headers: dict, facteurs_nacres):
+        response = await client.get("/api/v1/achats/codes-nacres", headers=auth_headers)
 
         assert response.status_code == 200
-        data = response.json()
-        assert data["statut"] == "soumis"
+        codes = {c["code"] for c in response.json()["codes_nacres"]}
+        assert codes == {"A01", "B02"}
 
     @pytest.mark.asyncio
-    async def test_validate_achat(
+    async def test_stats_summary(
         self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
     ):
-        """Test validation achat."""
-        achat = Achat(
-            date_achat=date(2024, 6, 1),
-            description="À valider",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            statut=StatutAchat.SOUMIS,
-            impact_co2_kg=Decimal("50"),
+        await make_achat(
+            db_session,
+            admin_user,
+            categorie="equipement",
+            montant_euros=Decimal("100"),
+            impact_co2_kg=Decimal("10"),
         )
-        db_session.add(achat)
-        await db_session.commit()
-        await db_session.refresh(achat)
-
-        response = await client.post(
-            f"/api/v1/achats/{achat.id}/validate", headers=auth_headers
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["statut"] == "valide"
-
-
-class TestAchatStats:
-    """Tests pour les statistiques achats."""
-
-    @pytest.mark.asyncio
-    async def test_stats_by_category(
-        self, client: AsyncClient, auth_headers: dict, db_session, admin_user: User
-    ):
-        """Test statistiques par catégorie."""
-        achat1 = Achat(
-            date_achat=date(2024, 6, 1),
-            description="Équipement 1",
-            montant_euros=Decimal("1000"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("100"),
-        )
-        achat2 = Achat(
-            date_achat=date(2024, 6, 2),
-            description="Équipement 2",
-            montant_euros=Decimal("500"),
-            categorie=CategorieAchat.EQUIPEMENT,
-            user_id=admin_user.id,
-            impact_co2_kg=Decimal("50"),
-        )
-        achat3 = Achat(
-            date_achat=date(2024, 6, 3),
-            description="Consommable",
+        await make_achat(
+            db_session,
+            admin_user,
+            categorie="equipement",
             montant_euros=Decimal("200"),
-            categorie=CategorieAchat.CONSOMMABLE,
-            user_id=admin_user.id,
             impact_co2_kg=Decimal("20"),
         )
-        db_session.add_all([achat1, achat2, achat3])
-        await db_session.commit()
-
-        response = await client.get(
-            "/api/v1/achats/stats/by-category", headers=auth_headers
+        await make_achat(
+            db_session,
+            admin_user,
+            categorie="consommable",
+            montant_euros=Decimal("50"),
+            impact_co2_kg=Decimal("5"),
         )
+
+        response = await client.get("/api/v1/achats/stats/summary", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()
-        # Vérifie la structure des stats
-        assert isinstance(data, list)
+        assert data["total_achats"] == 3
+        assert data["total_montant_euros"] == 350.0
+        assert data["achats_par_categorie"] == {"equipement": 2, "consommable": 1}
+        assert data["impact_par_categorie"]["equipement"] == 30.0

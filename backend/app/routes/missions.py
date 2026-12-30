@@ -1,6 +1,6 @@
 """Routes de gestion des missions."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -51,8 +51,8 @@ async def list_missions(
     search: str | None = None,
     statut: StatutMission | None = None,
     user_id: UUID | None = None,
-    date_debut: str | None = None,
-    date_fin: str | None = None,
+    date_debut: date | None = None,
+    date_fin: date | None = None,
     mode_transport: ModeTransport | None = None,
     mes_missions: bool = False,
 ):
